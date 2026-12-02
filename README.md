@@ -48,6 +48,19 @@ Duplicate samples (same user, device, type, start, end, source) are ignored.
 - `deploy/deploy.sh <ip>`: the same deploy by hand from the Mac.
 - Backups: `/var/backups/healthtracker/` (14 days); `scripts/pull-backup.sh <ip>` copies the latest to the Mac.
 
+## Making changes
+`main` is protected: no direct pushes, changes go through a pull request, only squash merges, and the
+`test` check must pass on an up-to-date branch. Merging a PR pushes to `main`, which runs the tests
+again and then deploys automatically.
+
+```bash
+git switch -c my-change
+# edit, commit
+git push -u origin my-change
+gh pr create --fill
+gh pr merge --squash --auto   # merges (and deploys) once tests pass
+```
+
 ## Test
 
 ```bash

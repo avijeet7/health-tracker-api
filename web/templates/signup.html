@@ -1,0 +1,36 @@
+{{define "content"}}
+<main class="auth">
+  <div class="card">
+    <h1>Create your account</h1>
+    <p class="sub">Your health data is stored privately under your account.</p>
+    {{if .Error}}<div class="msg err" role="alert">{{.Error}}</div>{{end}}
+    <form method="post" action="/signup" id="signup" novalidate>
+      <label for="username">Username</label>
+      <input type="text" id="username" name="username" value="{{index .Values "username"}}"
+             autocomplete="username" autocapitalize="none" required minlength="3" maxlength="32"
+             pattern="[A-Za-z0-9_.\-]{3,32}">
+      <div class="hint">3–32 characters: letters, numbers, dots, dashes or underscores.</div>
+
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" value="{{index .Values "email"}}" autocomplete="email" required>
+      <div class="hint">Used only to reset your password if you forget it.</div>
+
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="new-password" required minlength="10" maxlength="72">
+      <div class="hint">At least 10 characters.</div>
+
+      <label for="confirm">Confirm password</label>
+      <input type="password" id="confirm" name="confirm" autocomplete="new-password" required>
+
+      <button class="btn" type="submit">Create account</button>
+    </form>
+    <p class="alt">Already have an account? <a href="/login">Log in</a></p>
+  </div>
+</main>
+<script>
+  const f = document.getElementById("signup"), p = document.getElementById("password"), c = document.getElementById("confirm");
+  const check = () => c.setCustomValidity(c.value && c.value !== p.value ? "Passwords don't match." : "");
+  p.addEventListener("input", check); c.addEventListener("input", check);
+  f.addEventListener("submit", e => { check(); if (!f.checkValidity()) { e.preventDefault(); f.reportValidity(); } });
+</script>
+{{end}}

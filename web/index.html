@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Health Tracker</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #16181d; --muted: #6b7280; --border: #e5e7eb;
+    --accent: #e11d48; --accent-soft: rgba(225, 29, 72, 0.14); --sel: #fff1f3;
+    --grid: rgba(0, 0, 0, 0.06); --ok: #16a34a; --warn: #d97706;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a21; --text: #e8eaed; --muted: #9aa0aa; --border: #262b35;
+      --accent: #fb7185; --accent-soft: rgba(251, 113, 133, 0.18); --sel: #2a1d23;
+      --grid: rgba(255, 255, 255, 0.07); --ok: #4ade80; --warn: #fbbf24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .status { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .nav { display: flex; align-items: center; gap: 16px; font-size: 14px; flex-wrap: wrap; }
+  .nav a, .linkbtn { color: var(--muted); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  .nav a:hover, .linkbtn:hover { color: var(--text); }
+  .nav form { margin: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 20px 0; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    cursor: pointer; text-align: left; color: inherit; font: inherit; transition: border-color .15s, background .15s;
+  }
+  .card:hover { border-color: var(--accent); }
+  .card.selected { border-color: var(--accent); background: var(--sel); }
+  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .card .value { font-size: 28px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .unit { font-size: 14px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .card .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar h2 { margin: 0; font-size: 16px; }
+  .toolbar .sub { color: var(--muted); font-size: 12px; }
+  .ranges { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .ranges button {
+    border: 0; background: transparent; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .ranges button + button { border-left: 1px solid var(--border); }
+  .ranges button.active { background: var(--accent); color: #fff; }
+  .chart-wrap { position: relative; height: 340px; }
+  .empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--muted); text-align: center; padding: 16px; }
+  .stats { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 12px; color: var(--muted); font-size: 13px; }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .error { color: var(--accent); font-size: 13px; margin-top: 8px; min-height: 1em; }
+  @media (max-width: 520px) { .chart-wrap { height: 260px; } .card .value { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span style="color:var(--accent)">♥</span> Health Tracker</h1>
+    <nav class="nav">
+      <div class="status"><span class="dot" id="dot"></span><span id="status">Loading…</span></div>
+      <a href="/devices">Devices</a>
+      <form method="post" action="/logout"><button class="linkbtn" type="submit">Log out <span id="username"></span></button></form>
+    </nav>
+  </header>
+
+  <section class="cards" id="cards"></section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <div>
+        <h2 id="chart-title">—</h2>
+        <div class="sub" id="chart-sub"></div>
+      </div>
+      <div class="ranges" id="ranges">
+        <button data-h="1">1h</button>
+        <button data-h="6">6h</button>
+        <button data-h="24">24h</button>
+        <button data-h="168">7d</button>
+        <button data-h="720">30d</button>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart"></canvas>
+      <div class="empty" id="empty">No data in this range yet.</div>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="error" id="error"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<script>
+const META = {
+  HEART_RATE:           { label: "Heart rate", unit: "bpm",    agg: "avg", band: true, digits: 0 },
+  STEPS_DAILY:          { label: "Steps today", unit: "steps", agg: "max", digits: 0 },
+  CALORIES_DAILY:       { label: "Calories today", unit: "kcal", agg: "max", digits: 0 },
+  DISTANCE_DAILY:       { label: "Distance today", unit: "km", agg: "max", scale: 0.001, digits: 2 },
+  FLOORS_DAILY:         { label: "Floors today", unit: "floors", agg: "max", digits: 0 },
+  ELEVATION_GAIN_DAILY: { label: "Elevation gain today", unit: "m", agg: "max", digits: 0 },
+  STEPS:                { label: "Steps (interval)", unit: "steps", agg: "avg", digits: 0 },
+  CALORIES:             { label: "Calories (interval)", unit: "kcal", agg: "avg", digits: 1 },
+  DISTANCE:             { label: "Distance (interval)", unit: "m", agg: "avg", digits: 0 },
+  FLOORS:               { label: "Floors (interval)", unit: "floors", agg: "avg", digits: 1 },
+  ELEVATION_GAIN:       { label: "Elevation gain", unit: "m", agg: "avg", digits: 1 },
+  ELEVATION_LOSS:       { label: "Elevation loss", unit: "m", agg: "avg", digits: 1 },
+  ABSOLUTE_ELEVATION:   { label: "Elevation", unit: "m", agg: "avg", band: true, digits: 0 },
+  USER_ACTIVITY:        { label: "Activity changes", unit: "", agg: "max", digits: 0 },
+};
+const metaFor = t => META[t] || {
+  label: t.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase()), unit: "", agg: "avg", digits: 1,
+};
+const fmt = (v, m) => (v * (m.scale || 1)).toLocaleString(undefined, { maximumFractionDigits: m.digits, minimumFractionDigits: 0 });
+
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let state = { type: store.get("type", "HEART_RATE"), hours: Number(store.get("hours", "24")), types: [] };
+let chart;
+
+async function api(path) {
+  const res = await fetch(path, { credentials: "same-origin" });
+  if (res.status === 401) { location.href = "/login"; throw new Error("logged out"); }
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+function ago(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+function renderCards() {
+  const el = document.getElementById("cards");
+  el.innerHTML = "";
+  const order = Object.keys(META);
+  const types = [...state.types].sort((a, b) => (order.indexOf(a.type) + 99 * (order.indexOf(a.type) < 0)) - (order.indexOf(b.type) + 99 * (order.indexOf(b.type) < 0)));
+  for (const t of types) {
+    const m = metaFor(t.type);
+    const b = document.createElement("button");
+    b.className = "card" + (t.type === state.type ? " selected" : "");
+    b.innerHTML = `<div class="label"></div><div class="value"></div><div class="meta"></div>`;
+    b.querySelector(".label").textContent = m.label;
+    b.querySelector(".value").innerHTML = `${fmt(t.latest_value, m)}<span class="unit">${m.unit}</span>`;
+    b.querySelector(".meta").textContent = `${ago(t.last)} · ${t.count.toLocaleString()} samples`;
+    b.onclick = () => { state.type = t.type; store.set("type", t.type); renderCards(); loadSeries(); };
+    el.appendChild(b);
+  }
+  if (!types.length) el.innerHTML = `<div class="card" style="cursor:default">No data yet. <a href="/devices">Pair your watch</a> to start syncing.</div>`;
+}
+
+function renderStatus() {
+  const dot = document.getElementById("dot"), st = document.getElementById("status");
+  const last = state.types.map(t => new Date(t.last)).sort((a, b) => b - a)[0];
+  if (!last) { dot.className = "dot"; st.textContent = "Waiting for data"; return; }
+  const fresh = Date.now() - last < 30 * 60 * 1000;
+  dot.className = "dot " + (fresh ? "ok" : "warn");
+  st.textContent = `Last reading ${ago(last.toISOString())}`;
+}
+
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+async function loadSeries() {
+  const m = metaFor(state.type);
+  document.getElementById("chart-title").textContent = m.label;
+  document.querySelectorAll("#ranges button").forEach(b => b.classList.toggle("active", Number(b.dataset.h) === state.hours));
+
+  const to = new Date(), from = new Date(to - state.hours * 3600e3);
+  const data = await api(`/v1/series?type=${encodeURIComponent(state.type)}&from=${from.toISOString()}&to=${to.toISOString()}`);
+  const pts = data.points;
+  const sc = m.scale || 1;
+  document.getElementById("chart-sub").textContent =
+    `${pts.length} points · ${humanBucket(data.bucket_seconds)} buckets · ${m.agg === "max" ? "running total" : "average"}`;
+  document.getElementById("empty").style.display = pts.length ? "none" : "flex";
+
+  const accent = cssVar("--accent"), soft = cssVar("--accent-soft"), grid = cssVar("--grid"), muted = cssVar("--muted");
+  const main = pts.map(p => ({ x: new Date(p.t), y: p[m.agg] * sc }));
+  const datasets = [];
+  if (m.band) {
+    datasets.push({ label: "min", data: pts.map(p => ({ x: new Date(p.t), y: p.min * sc })), borderWidth: 0, pointRadius: 0, fill: false });
+    datasets.push({ label: "max", data: pts.map(p => ({ x: new Date(p.t), y: p.max * sc })), borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: soft });
+  }
+  datasets.push({
+    label: m.label, data: main, borderColor: accent, backgroundColor: accent, borderWidth: 2,
+    pointRadius: pts.length < 40 ? 3 : 0, pointHoverRadius: 4, tension: m.agg === "max" ? 0 : 0.25,
+    stepped: m.agg === "max" ? "before" : false, spanGaps: false,
+  });
+
+  if (chart) chart.destroy();
+  chart = new Chart(document.getElementById("chart"), {
+    type: "line",
+    data: { datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      scales: {
+        x: { type: "time", min: from, max: to, grid: { color: grid }, ticks: { color: muted, maxTicksLimit: 8 } },
+        y: { beginAtZero: m.agg === "max", grid: { color: grid }, ticks: { color: muted } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          filter: i => i.dataset.label === m.label || m.band,
+          callbacks: { label: c => `${c.dataset.label}: ${fmt(c.parsed.y / sc, m)} ${m.unit}` },
+        },
+      },
+    },
+  });
+
+  const vals = pts.map(p => p[m.agg]);
+  const stats = document.getElementById("stats");
+  if (!vals.length) { stats.innerHTML = ""; return; }
+  if (m.band) {
+    const n = pts.reduce((a, p) => a + p.count, 0);
+    const avg = pts.reduce((a, p) => a + p.avg * p.count, 0) / n;
+    stats.innerHTML = `<span>Avg <b>${fmt(avg, m)}</b></span><span>Min <b>${fmt(Math.min(...pts.map(p => p.min)), m)}</b></span>` +
+      `<span>Max <b>${fmt(Math.max(...pts.map(p => p.max)), m)}</b></span><span>Readings <b>${n.toLocaleString()}</b></span>`;
+  } else {
+    stats.innerHTML = `<span>Latest <b>${fmt(vals[vals.length - 1], m)} ${m.unit}</b></span><span>Peak <b>${fmt(Math.max(...vals), m)} ${m.unit}</b></span>`;
+  }
+}
+
+function humanBucket(s) {
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  return `${Math.round(s / 3600)} h`;
+}
+
+async function refresh() {
+  const err = document.getElementById("error");
+  try {
+    state.types = (await api("/v1/summary")).types;
+    if (state.types.length && !state.types.some(t => t.type === state.type)) state.type = state.types[0].type;
+    renderStatus(); renderCards();
+    await loadSeries();
+    err.textContent = "";
+  } catch (e) {
+    err.textContent = `Couldn't load data: ${e.message}`;
+  }
+}
+
+document.querySelectorAll("#ranges button").forEach(b => b.onclick = () => {
+  state.hours = Number(b.dataset.h); store.set("hours", String(state.hours)); loadSeries().catch(e => document.getElementById("error").textContent = e.message);
+});
+api("/v1/me").then(u => document.getElementById("username").textContent = u.username).catch(() => {});
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

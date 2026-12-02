@@ -1,0 +1,6 @@
+health.db
+health.db-wal
+health.db-shm
+*.db
+/healthtracker
+.DS_Store

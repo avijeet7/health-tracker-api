@@ -1,0 +1,23 @@
+{{define "content"}}
+<main class="auth">
+  <div class="card">
+    <h1>Log in</h1>
+    <p class="sub">See your health data from your watch.</p>
+    {{if .Notice}}<div class="msg ok" role="status">{{.Notice}}</div>{{end}}
+    {{if .Error}}<div class="msg err" role="alert">{{.Error}}</div>{{end}}
+    <form method="post" action="/login">
+      <label for="login">Username or email</label>
+      <input type="text" id="login" name="login" value="{{index .Values "login"}}" autocomplete="username" autocapitalize="none" required autofocus>
+
+      <div class="row">
+        <label for="password">Password</label>
+        <a href="/forgot">Forgot password?</a>
+      </div>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+
+      <button class="btn" type="submit">Log in</button>
+    </form>
+    <p class="alt">New here? <a href="/signup">Create an account</a></p>
+  </div>
+</main>
+{{end}}

@@ -1,0 +1,27 @@
+[Unit]
+Description=Health Tracker backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=healthtracker
+Group=healthtracker
+EnvironmentFile=/etc/healthtracker.env
+ExecStart=/opt/healthtracker/healthtracker
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the service can only write its database directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/healthtracker
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

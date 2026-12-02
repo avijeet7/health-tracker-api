@@ -1,0 +1,24 @@
+{{define "content"}}
+<main class="auth">
+  <div class="card">
+    <h1>Choose a new password</h1>
+    <p class="sub">You'll be logged out everywhere and can log in with the new password.</p>
+    {{if .Error}}<div class="msg err" role="alert">{{.Error}}</div>{{end}}
+    <form method="post" action="/reset" id="reset">
+      <input type="hidden" name="token" value="{{.Token}}">
+      <label for="password">New password</label>
+      <input type="password" id="password" name="password" autocomplete="new-password" required minlength="10" maxlength="72" autofocus>
+      <div class="hint">At least 10 characters.</div>
+      <label for="confirm">Confirm new password</label>
+      <input type="password" id="confirm" name="confirm" autocomplete="new-password" required>
+      <button class="btn" type="submit">Update password</button>
+    </form>
+  </div>
+</main>
+<script>
+  const f = document.getElementById("reset"), p = document.getElementById("password"), c = document.getElementById("confirm");
+  const check = () => c.setCustomValidity(c.value && c.value !== p.value ? "Passwords don't match." : "");
+  p.addEventListener("input", check); c.addEventListener("input", check);
+  f.addEventListener("submit", e => { check(); if (!f.checkValidity()) { e.preventDefault(); f.reportValidity(); } });
+</script>
+{{end}}

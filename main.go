@@ -35,7 +35,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("health_tracker_be listening on %s (db: %s, behind proxy: %t)", addr, dbPath, cfg.TrustProxy)
+		log.Printf("health-tracker-api listening on %s (db: %s, behind proxy: %t)", addr, dbPath, cfg.TrustProxy)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}

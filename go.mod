@@ -1,4 +1,4 @@
-module health_tracker_be
+module github.com/avijeet7/health-tracker-api
 
 go 1.25
 

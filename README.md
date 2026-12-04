@@ -1,4 +1,4 @@
-# health_tracker_be
+# health-tracker-api
 
 Go backend + web dashboard for the Health Tracker Wear OS app. Each user has an account; their paired
 watches upload health metrics, which are stored per user in SQLite (`health.db`).

@@ -70,6 +70,20 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/series", s.requireAPIUser(s.handleSeries))
 	mux.HandleFunc("GET /v1/me", s.requireAPIUser(s.handleMe))
 
+	// Accounts (JSON, for the Flutter web and Android apps).
+	mux.HandleFunc("POST /v1/auth/signup", s.apiSignup)
+	mux.HandleFunc("POST /v1/auth/login", s.apiLogin)
+	mux.HandleFunc("POST /v1/auth/logout", s.apiLogout)
+	mux.HandleFunc("POST /v1/auth/forgot", s.apiForgot)
+	mux.HandleFunc("POST /v1/auth/reset/check", s.apiResetCheck)
+	mux.HandleFunc("POST /v1/auth/reset", s.apiReset)
+	mux.HandleFunc("POST /v1/me/password", s.requireUser(s.apiChangePassword))
+	mux.HandleFunc("DELETE /v1/me", s.requireUser(s.apiDeleteAccount))
+	mux.HandleFunc("GET /v1/devices", s.requireUser(s.apiDevices))
+	mux.HandleFunc("POST /v1/devices/claim", s.requireUser(s.apiClaimDevice))
+	mux.HandleFunc("DELETE /v1/devices/{id}", s.requireUser(s.apiRevokeDevice))
+	mux.HandleFunc("GET /v1/daily", s.requireAPIUser(s.apiDaily))
+
 	// Watch pairing.
 	mux.HandleFunc("POST /v1/pair/start", s.handlePairStart)
 	mux.HandleFunc("POST /v1/pair/poll", s.handlePairPoll)
@@ -92,7 +106,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.requirePage(s.handleDashboard))
 
-	return securityHeaders(s.withUser(mux))
+	return securityHeaders(s.withUser(s.csrfGuard(mux)))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -101,6 +115,10 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			// JSON only: nothing here should ever render or load content.
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

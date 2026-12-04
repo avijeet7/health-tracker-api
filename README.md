@@ -36,8 +36,33 @@ Env vars:
 | GET | `/v1/summary` | session or bearer | per type: count, first/last, latest value |
 | GET | `/v1/series` | session or bearer | bucketed avg/min/max (`type`, `from`, `to`, `bucket` seconds) |
 | GET | `/v1/me` | session or bearer | current user |
+| GET | `/v1/daily` | session or bearer | one value per local day (`type`, `agg`=max\|sum\|avg, `days` ≤366, `tz` IANA name) |
+| POST | `/v1/auth/signup` | none | `{username,email,password,client?}` → 201 `{user, token?}` |
+| POST | `/v1/auth/login` | none | `{login,password,client?}` → `{user, token?}` (login = username or email) |
+| POST | `/v1/auth/logout` | user session | ends the current session → 204 |
+| POST | `/v1/auth/forgot` | none | `{email}` → always 202; reset link goes to the server log for now |
+| POST | `/v1/auth/reset/check` | none | `{token}` → `{valid}` |
+| POST | `/v1/auth/reset` | none | `{token,password}` → 204, ends all sessions |
+| POST | `/v1/me/password` | user session | `{current,password}` → 204, ends the user's other sessions |
+| DELETE | `/v1/me` | user session | `{password}` → 204, deletes the account and all its data |
+| GET | `/v1/devices` | user session | paired watches |
+| POST | `/v1/devices/claim` | user session | `{code}` from the watch → `{name}` |
+| DELETE | `/v1/devices/{id}` | user session | revoke a watch's token → 204 |
 
 Duplicate samples (same user, device, type, start, end, source) are ignored.
+
+### Auth model
+- **Watches** pair with a 6-digit code and get their own random device token (only its SHA-256 is
+  stored). A device token can upload and read data, but never manage the account or devices; revoking
+  the watch kills the token. No shared secret is baked into any app, since anything shipped in an APK
+  can be extracted.
+- **Web** (same origin) gets an HttpOnly, SameSite=Lax session cookie. Cookie-authenticated writes under
+  `/v1` must be `application/json` and same-origin (blocks cross-site forms / CSRF); no CORS is allowed.
+- **Android** sends `"client":"app"` and gets the session token in the body, kept in the Android Keystore
+  (flutter_secure_storage) and sent as `Authorization: Bearer <token>`.
+- Login, signup, reset, pairing and re-auth are rate limited per IP/user; failed logins don't reveal
+  whether the account exists. Expired sessions, reset links and pairings are purged hourly.
+- `/v1` responses carry `Content-Security-Policy: default-src 'none'`, `nosniff` and `X-Frame-Options: DENY`.
 
 ## Deploy (DigitalOcean droplet)
 - `deploy/setup-server.sh <hostname>`: one-time server setup (Caddy HTTPS, systemd service, `deploy` user,

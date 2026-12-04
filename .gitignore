@@ -4,3 +4,5 @@ health.db-shm
 *.db
 /healthtracker
 .DS_Store
+*.exe
+/healthtracker

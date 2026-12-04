@@ -1,0 +1,35 @@
+209-38-126-154.sslip.io {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# REST API (Go service). The API sets its own JSON-only CSP.
+	@api path /v1/* /health
+	handle @api {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Flutter web UI (health-tracker-app), deployed by its CI to /srv/healthtracker-web.
+	handle {
+		root * /srv/healthtracker-web
+		header {
+			# Everything is self-hosted (no CDNs); CanvasKit needs wasm-unsafe-eval.
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+			X-Frame-Options "DENY"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		}
+		# Content-hashed files (built with --web-content-hash) can be cached forever;
+		# everything else (index.html, flutter_bootstrap.js, canvaskit) must revalidate.
+		@hashed path_regexp \.[0-9a-f]{8}(\.[a-z0-9]+)?$
+		@unhashed not path_regexp \.[0-9a-f]{8}(\.[a-z0-9]+)?$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @unhashed Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

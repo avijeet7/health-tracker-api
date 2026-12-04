@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +16,8 @@ const samplesBody = `{"samples":[
  {"type":"HEART_RATE","value":80,"unit":"BPM","start":"2026-12-03T10:00:30Z","end":"2026-12-03T10:00:30Z","source":"w"},
  {"type":"STEPS_DAILY","value":120,"unit":"count","start":"2026-12-03T00:00:00Z","end":"2026-12-03T10:15:00Z","source":"w"}
 ]}`
+
+const testPassword = "correct horse battery"
 
 type env struct {
 	t  *testing.T
@@ -40,7 +40,6 @@ func newEnv(t *testing.T, path string) *env {
 
 type req struct {
 	method, path, body string
-	form               url.Values
 	cookie, token      string
 	origin             string
 	ctype              string
@@ -48,15 +47,9 @@ type req struct {
 
 func (e *env) do(r req) *httptest.ResponseRecorder {
 	e.t.Helper()
-	var hr *http.Request
-	if r.form != nil {
-		hr = httptest.NewRequest(r.method, r.path, strings.NewReader(r.form.Encode()))
-		hr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	} else {
-		hr = httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
-		if r.body != "" && r.ctype == "" {
-			hr.Header.Set("Content-Type", "application/json")
-		}
+	hr := httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+	if r.body != "" && r.ctype == "" {
+		hr.Header.Set("Content-Type", "application/json")
 	}
 	if r.ctype != "" {
 		hr.Header.Set("Content-Type", r.ctype)
@@ -84,13 +77,13 @@ func sessionFrom(rec *httptest.ResponseRecorder) string {
 	return ""
 }
 
+// signup creates an account the way the web app does and returns the session cookie.
 func (e *env) signup(username string) string {
 	e.t.Helper()
-	rec := e.do(req{method: "POST", path: "/signup", form: url.Values{
-		"username": {username}, "email": {username + "@example.com"},
-		"password": {"correct horse battery"}, "confirm": {"correct horse battery"},
-	}})
-	if rec.Code != http.StatusSeeOther {
+	rec := e.do(req{method: "POST", path: "/v1/auth/signup", body: jsonBody(map[string]string{
+		"username": username, "email": username + "@example.com", "password": testPassword,
+	})})
+	if rec.Code != http.StatusCreated {
 		e.t.Fatalf("signup %s: %d %s", username, rec.Code, rec.Body)
 	}
 	c := sessionFrom(rec)
@@ -116,7 +109,7 @@ func (e *env) pair(cookie, deviceID string) string {
 	if rec := e.do(req{method: "POST", path: "/v1/pair/poll", body: poll}); rec.Code != http.StatusAccepted {
 		e.t.Fatalf("poll before claim: want 202, got %d", rec.Code)
 	}
-	if rec := e.do(req{method: "POST", path: "/devices/claim", cookie: cookie, form: url.Values{"code": {start.Code}}}); rec.Code != http.StatusSeeOther {
+	if rec := e.do(req{method: "POST", path: "/v1/devices/claim", cookie: cookie, body: jsonBody(map[string]string{"code": start.Code})}); rec.Code != http.StatusOK {
 		e.t.Fatalf("claim: %d %s", rec.Code, rec.Body)
 	}
 	rec = e.do(req{method: "POST", path: "/v1/pair/poll", body: poll})
@@ -149,58 +142,55 @@ type metricsResp struct {
 
 func TestSignupValidation(t *testing.T) {
 	e := newEnv(t, "")
-	base := url.Values{"username": {"avi"}, "email": {"avi@example.com"}, "password": {"0123456789"}, "confirm": {"0123456789"}}
-	cases := map[string]func(v url.Values){
-		"short username":     func(v url.Values) { v.Set("username", "ab") },
-		"bad username chars": func(v url.Values) { v.Set("username", "a b c") },
-		"bad email":          func(v url.Values) { v.Set("email", "not-an-email") },
-		"short password":     func(v url.Values) { v.Set("password", "short"); v.Set("confirm", "short") },
-		"mismatch":           func(v url.Values) { v.Set("confirm", "0123456780") },
+	base := map[string]string{"username": "avi", "email": "avi@example.com", "password": "0123456789"}
+	cases := map[string]func(v map[string]string){
+		"short username":     func(v map[string]string) { v["username"] = "ab" },
+		"bad username chars": func(v map[string]string) { v["username"] = "a b c" },
+		"bad email":          func(v map[string]string) { v["email"] = "not-an-email" },
+		"short password":     func(v map[string]string) { v["password"] = "short" },
+		"long password":      func(v map[string]string) { v["password"] = strings.Repeat("x", 73) },
 	}
 	for name, mutate := range cases {
-		v := url.Values{}
-		for k, vs := range base {
-			v[k] = append([]string{}, vs...)
+		v := map[string]string{}
+		for k, s := range base {
+			v[k] = s
 		}
 		mutate(v)
-		if rec := e.do(req{method: "POST", path: "/signup", form: v}); rec.Code != http.StatusBadRequest {
+		if rec := e.do(req{method: "POST", path: "/v1/auth/signup", body: jsonBody(v)}); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: want 400, got %d", name, rec.Code)
 		}
 	}
 
 	e.signup("avi")
-	dupe := url.Values{"username": {"AVI"}, "email": {"other@example.com"}, "password": {"0123456789"}, "confirm": {"0123456789"}}
-	if rec := e.do(req{method: "POST", path: "/signup", form: dupe}); rec.Code != 400 || !strings.Contains(rec.Body.String(), "taken") {
+	dupe := map[string]string{"username": "AVI", "email": "other@example.com", "password": "0123456789"}
+	if rec := e.do(req{method: "POST", path: "/v1/auth/signup", body: jsonBody(dupe)}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "taken") {
 		t.Errorf("duplicate username (case-insensitive): %d", rec.Code)
 	}
 }
 
-func TestLoginLogoutAndPageProtection(t *testing.T) {
+func TestLoginLogout(t *testing.T) {
 	e := newEnv(t, "")
 	e.signup("avi")
 
-	if rec := e.do(req{method: "GET", path: "/"}); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Fatalf("dashboard logged out: want redirect to /login, got %d", rec.Code)
+	if rec := e.do(req{method: "GET", path: "/v1/me"}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me logged out: want 401, got %d", rec.Code)
 	}
-	bad := e.do(req{method: "POST", path: "/login", form: url.Values{"login": {"avi"}, "password": {"wrong password!"}}})
+	bad := e.do(req{method: "POST", path: "/v1/auth/login", body: jsonBody(map[string]string{"login": "avi", "password": "wrong password!"})})
 	if bad.Code != http.StatusUnauthorized || sessionFrom(bad) != "" {
 		t.Fatalf("wrong password: %d", bad.Code)
 	}
-	ok := e.do(req{method: "POST", path: "/login", form: url.Values{"login": {"avi@example.com"}, "password": {"correct horse battery"}}})
+	ok := e.do(req{method: "POST", path: "/v1/auth/login", body: jsonBody(map[string]string{"login": "avi@example.com", "password": testPassword})})
 	cookie := sessionFrom(ok)
-	if ok.Code != http.StatusSeeOther || cookie == "" {
+	if ok.Code != http.StatusOK || cookie == "" {
 		t.Fatalf("login by email: %d", ok.Code)
-	}
-	if rec := e.do(req{method: "GET", path: "/", cookie: cookie}); rec.Code != 200 {
-		t.Fatalf("dashboard logged in: %d", rec.Code)
 	}
 	if rec := e.do(req{method: "GET", path: "/v1/me", cookie: cookie}); !strings.Contains(rec.Body.String(), `"username":"avi"`) {
 		t.Fatalf("me: %s", rec.Body)
 	}
-	if rec := e.do(req{method: "POST", path: "/logout", cookie: cookie, origin: "https://evil.example"}); rec.Code != http.StatusForbidden {
+	if rec := e.do(req{method: "POST", path: "/v1/auth/logout", cookie: cookie, origin: "https://evil.example"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin logout must be blocked, got %d", rec.Code)
 	}
-	e.do(req{method: "POST", path: "/logout", cookie: cookie})
+	e.do(req{method: "POST", path: "/v1/auth/logout", cookie: cookie})
 	if rec := e.do(req{method: "GET", path: "/v1/summary", cookie: cookie}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("after logout: want 401, got %d", rec.Code)
 	}
@@ -232,7 +222,7 @@ func TestPairingUploadAndRevoke(t *testing.T) {
 	if len(devices) != 1 || devices[0].LastSeen == nil {
 		t.Fatalf("devices: %+v", devices)
 	}
-	if rec := e.do(req{method: "POST", path: "/devices/" + itoa(devices[0].ID) + "/revoke", cookie: cookie}); rec.Code != http.StatusSeeOther {
+	if rec := e.do(req{method: "DELETE", path: "/v1/devices/" + itoa(devices[0].ID), cookie: cookie}); rec.Code != http.StatusNoContent {
 		t.Fatalf("revoke: %d", rec.Code)
 	}
 	if rec := e.do(req{method: "POST", path: "/v1/metrics", body: samplesBody, token: token}); rec.Code != 401 {
@@ -261,7 +251,7 @@ func TestUsersAreIsolated(t *testing.T) {
 
 	// Bob can't revoke Avi's device.
 	devs, _ := e.db.ListDevices(t.Context(), 1)
-	if rec := e.do(req{method: "POST", path: "/devices/" + itoa(devs[0].ID) + "/revoke", cookie: bob}); rec.Code != http.StatusNotFound {
+	if rec := e.do(req{method: "DELETE", path: "/v1/devices/" + itoa(devs[0].ID), cookie: bob}); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-user revoke: want 404, got %d", rec.Code)
 	}
 }
@@ -290,14 +280,14 @@ func TestSummaryAndSeries(t *testing.T) {
 	}
 }
 
-func TestPasswordReset(t *testing.T) {
+func TestPasswordResetFlow(t *testing.T) {
 	e := newEnv(t, "")
 	old := e.signup("avi")
 
 	// Unknown email gets the same response (no account enumeration).
-	a := e.do(req{method: "POST", path: "/forgot", form: url.Values{"email": {"nobody@example.com"}}})
-	b := e.do(req{method: "POST", path: "/forgot", form: url.Values{"email": {"avi@example.com"}}})
-	if a.Code != 200 || b.Code != 200 || a.Body.String() != b.Body.String() {
+	a := e.do(req{method: "POST", path: "/v1/auth/forgot", body: `{"email":"nobody@example.com"}`})
+	b := e.do(req{method: "POST", path: "/v1/auth/forgot", body: `{"email":"avi@example.com"}`})
+	if a.Code != http.StatusAccepted || b.Code != http.StatusAccepted || a.Body.String() != b.Body.String() {
 		t.Fatal("forgot responses differ between known and unknown email")
 	}
 
@@ -305,22 +295,22 @@ func TestPasswordReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.do(req{method: "GET", path: "/reset?token=" + token}); rec.Code != 200 {
-		t.Fatalf("reset page: %d", rec.Code)
+	reset := func(password string) int {
+		return e.do(req{method: "POST", path: "/v1/auth/reset", body: jsonBody(map[string]string{"token": token, "password": password})}).Code
 	}
-	if rec := e.do(req{method: "POST", path: "/reset", form: url.Values{"token": {token}, "password": {"a brand new pass"}, "confirm": {"different pass!!"}}}); rec.Code != 400 {
-		t.Fatalf("mismatch: want 400, got %d", rec.Code)
+	if code := reset("short"); code != 400 {
+		t.Fatalf("short password: want 400, got %d", code)
 	}
-	if rec := e.do(req{method: "POST", path: "/reset", form: url.Values{"token": {token}, "password": {"a brand new pass"}, "confirm": {"a brand new pass"}}}); rec.Code != http.StatusSeeOther {
-		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
+	if code := reset("a brand new pass"); code != http.StatusNoContent {
+		t.Fatalf("reset: %d", code)
 	}
-	if rec := e.do(req{method: "POST", path: "/reset", form: url.Values{"token": {token}, "password": {"another password"}, "confirm": {"another password"}}}); rec.Code != 400 {
-		t.Fatalf("token reuse: want 400, got %d", rec.Code)
+	if code := reset("another password"); code != 400 {
+		t.Fatalf("token reuse: want 400, got %d", code)
 	}
 	if rec := e.do(req{method: "GET", path: "/v1/me", cookie: old}); rec.Code != 401 {
 		t.Fatalf("old session should be ended by reset, got %d", rec.Code)
 	}
-	if rec := e.do(req{method: "POST", path: "/login", form: url.Values{"login": {"avi"}, "password": {"a brand new pass"}}}); sessionFrom(rec) == "" {
+	if rec := e.do(req{method: "POST", path: "/v1/auth/login", body: jsonBody(map[string]string{"login": "avi", "password": "a brand new pass"})}); sessionFrom(rec) == "" {
 		t.Fatal("login with new password failed")
 	}
 }
@@ -367,8 +357,15 @@ func TestValidationAndHealth(t *testing.T) {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
 	}
-	if rec := e.do(req{method: "GET", path: "/signup"}); rec.Code != 200 || !regexp.MustCompile(`Confirm password`).MatchString(rec.Body.String()) {
-		t.Errorf("signup page: %d", rec.Code)
+	// The API serves no HTML: the web UI is the Flutter app, served by Caddy.
+	for _, p := range []string{"/", "/login", "/signup", "/devices", "/static/app.js"} {
+		rec := e.do(req{method: "GET", path: p})
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: want 404, got %d", p, rec.Code)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+			t.Errorf("%s: missing strict CSP, got %q", p, csp)
+		}
 	}
 }
 

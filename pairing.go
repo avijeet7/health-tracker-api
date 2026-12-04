@@ -6,8 +6,6 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"strconv"
-	"strings"
 )
 
 var codeRe = regexp.MustCompile(`^\d{6}$`)
@@ -62,69 +60,4 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"token": token})
 	}
-}
-
-// ---- devices page ----
-
-func (s *Server) devicesPage(r *http.Request, data pageData) pageData {
-	u, _ := userFrom(r.Context())
-	devs, err := s.db.ListDevices(r.Context(), u.ID)
-	if err != nil {
-		log.Printf("list devices: %v", err)
-	}
-	data.Title, data.User, data.Devices, data.Host = "Devices", &u, devs, s.publicURL(r)
-	return data
-}
-
-func (s *Server) handleDevicesPage(w http.ResponseWriter, r *http.Request) {
-	data := pageData{}
-	switch {
-	case r.URL.Query().Get("welcome") == "1":
-		data.Notice = "Account created. Open Health Tracker on your watch and enter the code it shows below."
-	case r.URL.Query().Get("paired") != "":
-		data.Notice = r.URL.Query().Get("paired") + " paired. It will start uploading within a few seconds."
-	case r.URL.Query().Get("revoked") == "1":
-		data.Notice = "Device removed. It can no longer upload data."
-	}
-	s.render(w, "devices", http.StatusOK, s.devicesPage(r, data))
-}
-
-func (s *Server) handleDeviceClaim(w http.ResponseWriter, r *http.Request) {
-	u, _ := userFrom(r.Context())
-	code := strings.ReplaceAll(strings.TrimSpace(r.FormValue("code")), " ", "")
-	fail := func(status int, msg string) {
-		s.render(w, "devices", status, s.devicesPage(r, pageData{Error: msg, Values: map[string]string{"code": code}}))
-	}
-	if !s.pairLimit.allow("claim:"+s.clientIP(r)) || !s.pairLimit.allow("claim-user:"+strconv.FormatInt(u.ID, 10)) {
-		fail(http.StatusTooManyRequests, "Too many attempts. Try again in a few minutes.")
-		return
-	}
-	if !codeRe.MatchString(code) {
-		fail(http.StatusBadRequest, "Enter the 6-digit code shown on your watch.")
-		return
-	}
-	name, err := s.db.ClaimPairing(r.Context(), u.ID, code)
-	if err != nil {
-		fail(http.StatusBadRequest, "That code isn't valid or has expired. Check the watch for a new one.")
-		return
-	}
-	if name == "" {
-		name = "Watch"
-	}
-	log.Printf("user id=%d claimed pairing for %q", u.ID, name)
-	http.Redirect(w, r, "/devices?paired="+urlQueryEscape(name), http.StatusSeeOther)
-}
-
-func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
-	u, _ := userFrom(r.Context())
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "bad device id", http.StatusBadRequest)
-		return
-	}
-	if err := s.db.RevokeDevice(r.Context(), u.ID, id); err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	http.Redirect(w, r, "/devices?revoked=1", http.StatusSeeOther)
 }

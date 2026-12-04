@@ -2,22 +2,15 @@ package main
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
-	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
-
-//go:embed web
-var webFS embed.FS
 
 const (
 	maxBodyBytes     = 10 << 20 // 10 MiB
@@ -37,7 +30,6 @@ type Config struct {
 type Server struct {
 	db         *DB
 	now        func() time.Time
-	pages      map[string]*template.Template
 	trustProxy bool
 	baseURL    string
 	authLimit  *limiter
@@ -48,7 +40,6 @@ func NewServer(db *DB, cfg Config) *Server {
 	return &Server{
 		db:         db,
 		now:        time.Now,
-		pages:      parsePages(),
 		trustProxy: cfg.TrustProxy,
 		baseURL:    cfg.BaseURL,
 		authLimit:  newLimiter(10, 5*time.Minute),
@@ -88,24 +79,6 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/pair/start", s.handlePairStart)
 	mux.HandleFunc("POST /v1/pair/poll", s.handlePairPoll)
 
-	// Web pages.
-	mux.HandleFunc("GET /signup", s.handleSignupPage)
-	mux.HandleFunc("POST /signup", s.sameOrigin(s.handleSignup))
-	mux.HandleFunc("GET /login", s.handleLoginPage)
-	mux.HandleFunc("POST /login", s.sameOrigin(s.handleLogin))
-	mux.HandleFunc("POST /logout", s.sameOrigin(s.handleLogout))
-	mux.HandleFunc("GET /forgot", s.handleForgotPage)
-	mux.HandleFunc("POST /forgot", s.sameOrigin(s.handleForgot))
-	mux.HandleFunc("GET /reset", s.handleResetPage)
-	mux.HandleFunc("POST /reset", s.sameOrigin(s.handleReset))
-	mux.HandleFunc("GET /devices", s.requirePage(s.handleDevicesPage))
-	mux.HandleFunc("POST /devices/claim", s.sameOrigin(s.requirePage(s.handleDeviceClaim)))
-	mux.HandleFunc("POST /devices/{id}/revoke", s.sameOrigin(s.requirePage(s.handleDeviceRevoke)))
-
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	mux.HandleFunc("GET /{$}", s.requirePage(s.handleDashboard))
-
 	return securityHeaders(s.withUser(s.csrfGuard(mux)))
 }
 
@@ -115,23 +88,10 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
-		if strings.HasPrefix(r.URL.Path, "/v1/") {
-			// JSON only: nothing here should ever render or load content.
-			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		}
+		// JSON only: nothing here should ever render or load content.
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	b, err := webFS.ReadFile("web/index.html")
-	if err != nil {
-		http.Error(w, "dashboard missing", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(b)
 }
 
 // ---- API auth ----
@@ -413,8 +373,6 @@ func truncate(s string, n int) string {
 	}
 	return s
 }
-
-func urlQueryEscape(s string) string { return url.QueryEscape(s) }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

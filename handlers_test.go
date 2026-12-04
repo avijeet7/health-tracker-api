@@ -43,6 +43,7 @@ type req struct {
 	form               url.Values
 	cookie, token      string
 	origin             string
+	ctype              string
 }
 
 func (e *env) do(r req) *httptest.ResponseRecorder {
@@ -53,6 +54,12 @@ func (e *env) do(r req) *httptest.ResponseRecorder {
 		hr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	} else {
 		hr = httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+		if r.body != "" && r.ctype == "" {
+			hr.Header.Set("Content-Type", "application/json")
+		}
+	}
+	if r.ctype != "" {
+		hr.Header.Set("Content-Type", r.ctype)
 	}
 	if r.cookie != "" {
 		hr.AddCookie(&http.Cookie{Name: sessionCookie, Value: r.cookie})

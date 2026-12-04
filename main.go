@@ -25,6 +25,14 @@ func main() {
 	}
 	defer db.Close()
 
+	// Hourly cleanup of expired sessions, reset links and pairings.
+	go func() {
+		for {
+			db.PurgeExpired(context.Background())
+			time.Sleep(time.Hour)
+		}
+	}()
+
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           logRequests(NewServer(db, cfg).Routes()),

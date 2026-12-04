@@ -94,12 +94,21 @@ func humanAgo(d time.Duration) string {
 
 // ---- middleware ----
 
-// withUser loads the logged-in user (if any) from the session cookie.
+// withUser loads the logged-in user (if any) from a bearer session token (native apps) or the
+// session cookie (browsers). A bearer token that isn't a session may be a device token, which
+// requireDevice/requireAPIUser handle.
 func (s *Server) withUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
-			if u, err := s.db.UserBySession(r.Context(), c.Value); err == nil {
-				r = r.WithContext(context.WithValue(r.Context(), userKey, u))
+		tok := bearer(r)
+		if tok == "" {
+			if c, err := r.Cookie(sessionCookie); err == nil {
+				tok = c.Value
+			}
+		}
+		if tok != "" {
+			if u, err := s.db.UserBySession(r.Context(), tok); err == nil {
+				ctx := context.WithValue(r.Context(), userKey, u)
+				r = r.WithContext(context.WithValue(ctx, sessionKey{}, tok))
 			}
 		}
 		next.ServeHTTP(w, r)

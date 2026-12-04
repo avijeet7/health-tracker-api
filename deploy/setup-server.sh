@@ -38,7 +38,13 @@ sleep 2
 systemctl is-active --quiet healthtracker
 EOF
 chmod 755 /usr/local/bin/healthtracker-install
-echo 'deploy ALL=(root) NOPASSWD: /usr/local/bin/healthtracker-install' > /etc/sudoers.d/healthtracker-deploy
+# Web UI installer: the health-tracker-app CI uploads its Flutter build as /home/deploy/web.tar.gz.
+install -m 755 "$HERE/healthtracker-install-web" /usr/local/bin/healthtracker-install-web
+install -d -o root -g root -m 755 /srv/healthtracker-web
+cat > /etc/sudoers.d/healthtracker-deploy <<'EOF'
+deploy ALL=(root) NOPASSWD: /usr/local/bin/healthtracker-install
+deploy ALL=(root) NOPASSWD: /usr/local/bin/healthtracker-install-web
+EOF
 chmod 440 /etc/sudoers.d/healthtracker-deploy
 visudo -cf /etc/sudoers.d/healthtracker-deploy
 
@@ -58,13 +64,10 @@ install -m 644 "$HERE/healthtracker.service" /etc/systemd/system/healthtracker.s
 systemctl daemon-reload
 systemctl enable healthtracker
 
-# HTTPS reverse proxy; Caddy obtains and renews the certificate automatically.
-cat > /etc/caddy/Caddyfile <<EOF
-$HOST {
-	encode gzip
-	reverse_proxy 127.0.0.1:8080
-}
-EOF
+# HTTPS: Caddy obtains and renews the certificate. /v1 and /health go to the API; everything else is
+# the Flutter web UI. Keep in sync with health-tracker-app/deploy/server/Caddyfile.
+sed "s/^209-38-126-154\.sslip\.io {/$HOST {/" "$HERE/Caddyfile" > /etc/caddy/Caddyfile
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 systemctl reload caddy || systemctl restart caddy
 
 # Nightly backup at 02:30 UTC.

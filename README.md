@@ -1,7 +1,9 @@
 # health-tracker-api
 
-Go backend + web dashboard for the Health Tracker Wear OS app. Each user has an account; their paired
-watches upload health metrics, which are stored per user in SQLite (`health.db`).
+Go REST API for Health Tracker. Each user has an account; their paired Wear OS watches upload health
+metrics, which are stored per user in SQLite (`health.db`). The API serves JSON only: the web UI and the
+Android app are the Flutter app in [health-tracker-app](https://github.com/avijeet7/health-tracker-app),
+served by Caddy on the same origin.
 
 ## Run locally
 
@@ -9,7 +11,9 @@ watches upload health metrics, which are stored per user in SQLite (`health.db`)
 go run .
 ```
 
-Open http://localhost:8080/, create an account, then pair a watch on **Devices**.
+The API listens on http://localhost:8080 (`/v1/...`). To use the web UI against it, build
+health-tracker-app for the web and serve it behind a proxy that forwards `/v1` here (as Caddy does in
+production); the Android emulator can talk to it directly at `http://10.0.2.2:8080`.
 
 Env vars:
 - `LISTEN_ADDR` (default `0.0.0.0:$PORT`, `PORT` default `8080`)
@@ -18,11 +22,12 @@ Env vars:
 - `PUBLIC_URL` base URL used in password-reset links, e.g. `https://1-2-3-4.sslip.io`
 
 ## Accounts
-- **Signup** (`/signup`): username, email, password + confirmation (min 10 chars). Passwords are bcrypt-hashed.
-- **Login** (`/login`) with username or email; session cookie (HttpOnly, SameSite=Lax, 30 days).
-- **Forgot password** (`/forgot`): creates a 1-hour, single-use reset link. Email sending isn't set up yet,
-  so the link is written to the server log (`journalctl -u healthtracker | grep "reset link"`).
-- **Devices** (`/devices`): enter the 6-digit code shown on the watch to pair it; remove a watch to revoke its token.
+- **Signup**: username, email, password (10–72 chars). Passwords are bcrypt-hashed.
+- **Login** with username or email; sessions last 30 days.
+- **Forgot password**: creates a 1-hour, single-use reset link (`<PUBLIC_URL>/reset?token=...`, a page of
+  the Flutter app). Email sending isn't set up yet, so the link is written to the server log
+  (`journalctl -u healthtracker | grep "reset link"`).
+- **Devices**: the user enters the 6-digit code shown on the watch to pair it; removing a watch revokes its token.
 - The first account created also receives any data stored before accounts existed.
 
 ## API (`/v1`)
@@ -62,10 +67,11 @@ Duplicate samples (same user, device, type, start, end, source) are ignored.
   (flutter_secure_storage) and sent as `Authorization: Bearer <token>`.
 - Login, signup, reset, pairing and re-auth are rate limited per IP/user; failed logins don't reveal
   whether the account exists. Expired sessions, reset links and pairings are purged hourly.
-- `/v1` responses carry `Content-Security-Policy: default-src 'none'`, `nosniff` and `X-Frame-Options: DENY`.
+- Every response carries `Content-Security-Policy: default-src 'none'`, `nosniff` and `X-Frame-Options: DENY`.
 
 ## Deploy (DigitalOcean droplet)
-- `deploy/setup-server.sh <hostname>`: one-time server setup (Caddy HTTPS, systemd service, `deploy` user,
+- `deploy/setup-server.sh <hostname>`: one-time server setup (Caddy HTTPS with the API under `/v1` and the
+  Flutter web UI in `/srv/healthtracker-web`, systemd service, `deploy` user and its two install commands,
   swap, firewall, nightly backups). Copy `deploy/` to the server and run it as root.
 - CI: `.github/workflows/deploy.yml` runs tests on every push/PR and, on `main`, builds a linux binary,
   uploads it as the `deploy` user and restarts the service. Secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`,

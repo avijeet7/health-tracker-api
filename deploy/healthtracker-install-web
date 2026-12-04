@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Installs /home/deploy/web.tar.gz (a Flutter web build) as the web UI served by Caddy.
+# Atomic swap; the previous build is kept in /srv/healthtracker-web.prev for a quick rollback:
+#   mv /srv/healthtracker-web /srv/healthtracker-web.bad && mv /srv/healthtracker-web.prev /srv/healthtracker-web
+set -euo pipefail
+SRC=/home/deploy/web.tar.gz
+DST=/srv/healthtracker-web
+NEW=$(mktemp -d /srv/.healthtracker-web.XXXXXX)
+trap 'rm -rf "$NEW"' ERR
+# GNU tar refuses absolute and ".." member names; ownership/permissions from the archive are ignored.
+tar -xzf "$SRC" -C "$NEW" --no-same-owner --no-same-permissions --no-overwrite-dir
+if find "$NEW" ! -type f ! -type d | grep -q .; then
+  echo "refusing: archive contains links or special files" >&2
+  exit 1
+fi
+test -f "$NEW/index.html" && test -f "$NEW/flutter_bootstrap.js"
+chown -R root:root "$NEW"
+find "$NEW" -type d -exec chmod 755 {} +
+find "$NEW" -type f -exec chmod 644 {} +
+rm -rf "$DST.prev"
+if [ -d "$DST" ]; then mv "$DST" "$DST.prev"; fi
+mv "$NEW" "$DST"
+trap - ERR
+rm -f "$SRC"
+echo "web UI installed: $(cat "$DST/version.json" 2>/dev/null || echo '?')"
